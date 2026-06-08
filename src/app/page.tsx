@@ -22,15 +22,128 @@ import {
 
 type OptimizeStatus = "idle" | "loading" | "streaming" | "done" | "error";
 
+interface ParsedFile {
+  text: string;
+  isImage: boolean;
+  imageDataUri?: string;
+  fileName: string;
+}
+
+const ACCEPTED_EXTENSIONS = ".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,.gif";
+
+function getFileIcon(fileName: string): string {
+  const ext = fileName.split(".").pop()?.toLowerCase();
+  if (ext === "pdf") return "📄";
+  if (ext === "doc" || ext === "docx") return "📝";
+  return "🖼️";
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export default function Home() {
   const [resume, setResume] = useState("");
   const [targetPosition, setTargetPosition] = useState("");
   const [result, setResult] = useState("");
   const [status, setStatus] = useState<OptimizeStatus>("idle");
+  const [parsedFile, setParsedFile] = useState<ParsedFile | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [isDragging, setIsDragging] = useState(false);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleFileUpload = useCallback(async (file: File) => {
+    setUploading(true);
+    setUploadError("");
+    setParsedFile(null);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/parse-resume", {
+        method: "POST",
+        body: formData,
+      });
+
+      const data = (await response.json()) as {
+        text?: string;
+        isImage?: boolean;
+        imageDataUri?: string;
+        fileName?: string;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(data.error || "文件解析失败");
+      }
+
+      const parsed: ParsedFile = {
+        text: data.text || "",
+        isImage: data.isImage || false,
+        imageDataUri: data.imageDataUri,
+        fileName: data.fileName || file.name,
+      };
+
+      setParsedFile(parsed);
+
+      if (parsed.text) {
+        setResume(parsed.text);
+      }
+    } catch (error) {
+      const errorMessage =
+        error instanceof Error ? error.message : "文件上传失败";
+      setUploadError(errorMessage);
+    } finally {
+      setUploading(false);
+    }
+  }, []);
+
+  const handleDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(true);
+  }, []);
+
+  const handleDragLeave = useCallback((e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+  }, []);
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragging(false);
+
+      const files = e.dataTransfer.files;
+      if (files.length > 0) {
+        handleFileUpload(files[0]);
+      }
+    },
+    [handleFileUpload]
+  );
+
+  const handleFileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (files && files.length > 0) {
+        handleFileUpload(files[0]);
+      }
+      // Reset input so same file can be re-selected
+      e.target.value = "";
+    },
+    [handleFileUpload]
+  );
 
   const handleOptimize = useCallback(async () => {
-    if (!resume.trim()) return;
+    const hasContent = resume.trim() || (parsedFile?.isImage && parsedFile?.imageDataUri);
+    if (!hasContent) return;
 
     setResult("");
     setStatus("loading");
@@ -39,13 +152,23 @@ export default function Home() {
     abortControllerRef.current = abortController;
 
     try {
+      const body: Record<string, unknown> = {
+        targetPosition: targetPosition.trim() || undefined,
+      };
+
+      if (parsedFile?.isImage && parsedFile.imageDataUri) {
+        body.isImage = true;
+        body.imageDataUri = parsedFile.imageDataUri;
+        body.resume = resume.trim();
+      } else {
+        body.resume = resume.trim();
+        body.isImage = false;
+      }
+
       const response = await fetch("/api/optimize", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          resume: resume.trim(),
-          targetPosition: targetPosition.trim() || undefined,
-        }),
+        body: JSON.stringify(body),
         signal: abortController.signal,
       });
 
@@ -106,7 +229,7 @@ export default function Home() {
       setResult(`优化出错：${errorMessage}`);
       setStatus("error");
     }
-  }, [resume, targetPosition]);
+  }, [resume, targetPosition, parsedFile]);
 
   const handleStop = useCallback(() => {
     abortControllerRef.current?.abort();
@@ -118,14 +241,23 @@ export default function Home() {
     setTargetPosition("");
     setResult("");
     setStatus("idle");
+    setParsedFile(null);
+    setUploadError("");
   }, []);
+
+  const handleRemoveFile = useCallback(() => {
+    setParsedFile(null);
+    setUploadError("");
+    if (parsedFile?.text) {
+      setResume("");
+    }
+  }, [parsedFile]);
 
   const handleCopy = useCallback(async () => {
     if (!result) return;
     try {
       await navigator.clipboard.writeText(result);
     } catch {
-      // fallback
       const textarea = document.createElement("textarea");
       textarea.value = result;
       document.body.appendChild(textarea);
@@ -136,6 +268,8 @@ export default function Home() {
   }, [result]);
 
   const isLoading = status === "loading" || status === "streaming";
+  const canOptimize =
+    resume.trim().length > 0 || (parsedFile?.isImage === true && !!parsedFile.imageDataUri);
 
   return (
     <div className="min-h-screen bg-background">
@@ -194,7 +328,7 @@ export default function Home() {
         {/* Feature hints */}
         <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[
-            { icon: "🎯", title: "精准匹配", desc: "针对目标职位优化" },
+            { icon: "📁", title: "多格式上传", desc: "PDF/Word/图片" },
             { icon: "📊", title: "专业评分", desc: "全方位简历诊断" },
             { icon: "✨", title: "智能重写", desc: "动作动词+量化成果" },
             { icon: "💡", title: "优化建议", desc: "逐条改进指导" },
@@ -221,13 +355,124 @@ export default function Home() {
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">简历内容</CardTitle>
                 <CardDescription>
-                  粘贴你的简历全文，AI 将为你深度优化
+                  上传简历文件或直接粘贴内容，AI 将为你深度优化
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
+                {/* File Upload Zone */}
+                <div
+                  className={`relative rounded-xl border-2 border-dashed transition-all duration-200 ${
+                    isDragging
+                      ? "border-primary bg-primary/5"
+                      : parsedFile
+                        ? "border-primary/30 bg-primary/5"
+                        : "border-border hover:border-primary/40 hover:bg-muted/50"
+                  }`}
+                  onDragOver={handleDragOver}
+                  onDragLeave={handleDragLeave}
+                  onDrop={handleDrop}
+                >
+                  {parsedFile ? (
+                    <div className="flex items-center gap-3 p-4">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-xl">
+                        {getFileIcon(parsedFile.fileName)}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium text-foreground">
+                          {parsedFile.fileName}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {parsedFile.isImage
+                            ? "图片简历 - AI 将自动识别内容"
+                            : "已提取文字内容"}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="shrink-0 text-muted-foreground hover:text-destructive"
+                        onClick={handleRemoveFile}
+                        disabled={isLoading}
+                      >
+                        <svg
+                          className="h-4 w-4"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        >
+                          <path d="M18 6 6 18" />
+                          <path d="m6 6 12 12" />
+                        </svg>
+                      </Button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="flex w-full flex-col items-center gap-2 p-6 text-center"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={uploading}
+                    >
+                      {uploading ? (
+                        <>
+                          <div className="h-10 w-10 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                          <p className="text-sm font-medium text-foreground">
+                            正在解析文件...
+                          </p>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <svg
+                              className="h-5 w-5"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            >
+                              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                              <polyline points="17 8 12 3 7 8" />
+                              <line x1="12" x2="12" y1="3" y2="15" />
+                            </svg>
+                          </div>
+                          <div>
+                            <p className="text-sm font-medium text-foreground">
+                              拖拽文件到此处，或点击上传
+                            </p>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              支持 PDF、Word (.doc/.docx)、图片 (PNG/JPG/WebP)
+                            </p>
+                          </div>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept={ACCEPTED_EXTENSIONS}
+                    className="hidden"
+                    onChange={handleFileInputChange}
+                  />
+                </div>
+
+                {uploadError && (
+                  <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+                    {uploadError}
+                  </div>
+                )}
+
                 <Textarea
-                  placeholder="在此粘贴你的简历内容...&#10;&#10;示例：&#10;张三 | 前端开发工程师&#10;3年工作经验 | 北京&#10;&#10;工作经历：&#10;XX公司 - 前端开发 (2021-2024)&#10;- 负责公司官网的开发和维护&#10;- 参与了几个项目的开发&#10;&#10;教育背景：&#10;XX大学 - 计算机科学本科"
-                  className="min-h-[320px] resize-y font-mono text-sm leading-relaxed"
+                  placeholder={
+                    parsedFile?.isImage
+                      ? "图片简历将自动识别，你也可以在此补充说明..."
+                      : "在此粘贴你的简历内容...&#10;&#10;示例：&#10;张三 | 前端开发工程师&#10;3年工作经验 | 北京&#10;&#10;工作经历：&#10;XX公司 - 前端开发 (2021-2024)&#10;- 负责公司官网的开发和维护&#10;- 参与了几个项目的开发&#10;&#10;教育背景：&#10;XX大学 - 计算机科学本科"
+                  }
+                  className="min-h-[280px] resize-y font-mono text-sm leading-relaxed"
                   value={resume}
                   onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                     setResume(e.target.value)
@@ -242,7 +487,7 @@ export default function Home() {
                       setTargetPosition(e.target.value)
                     }
                     onKeyDown={(e: React.KeyboardEvent<HTMLInputElement>) => {
-                      if (e.key === "Enter" && !isLoading && resume.trim()) {
+                      if (e.key === "Enter" && !isLoading && canOptimize) {
                         handleOptimize();
                       }
                     }}
@@ -255,7 +500,7 @@ export default function Home() {
                           variant="ghost"
                           className="shrink-0 text-muted-foreground"
                           onClick={handleClear}
-                          disabled={!resume && !result}
+                          disabled={!resume && !result && !parsedFile}
                         >
                           清空
                         </Button>
@@ -268,7 +513,7 @@ export default function Home() {
                   <Button
                     className="flex-1"
                     onClick={handleOptimize}
-                    disabled={!resume.trim() || isLoading}
+                    disabled={!canOptimize || isLoading}
                   >
                     {isLoading ? (
                       <>
@@ -400,7 +645,7 @@ export default function Home() {
                         等待输入
                       </p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        在左侧输入简历内容，点击「开始优化」
+                        上传简历文件或输入内容，点击「开始优化」
                       </p>
                     </div>
                   </div>
@@ -549,7 +794,6 @@ function MarkdownRenderer({ content }: { content: string }) {
 /** Inline markdown: bold, italic, code */
 function InlineMarkdown({ text }: { text: string }) {
   const parts: React.ReactNode[] = [];
-  // Process bold **text**
   const boldRegex = /\*\*(.+?)\*\*/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;

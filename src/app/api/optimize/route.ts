@@ -28,35 +28,116 @@ const SYSTEM_PROMPT = `你是一位资深的职业顾问和简历优化专家，
 5. 确保逻辑清晰、层次分明
 6. 保持真实，不编造经历`;
 
+const IMAGE_EXTRACTION_PROMPT = `你是一位专业的简历内容提取专家。请仔细阅读这张简历图片，将其中所有文字内容完整、准确地提取出来。
+
+要求：
+1. 保持原文结构，包括标题、段落、列表等
+2. 不遗漏任何文字信息
+3. 不添加任何原文没有的内容
+4. 如果有模糊不清的文字，尽量推断并用[模糊]标注
+5. 按照原文的排版顺序提取
+
+请直接输出提取的文字内容，不要添加任何解释说明。`;
+
+interface OptimizeRequest {
+  resume: string;
+  targetPosition?: string;
+  imageDataUri?: string;
+  isImage?: boolean;
+  fileName?: string;
+}
+
 export async function POST(request: NextRequest) {
   try {
-    const { resume, targetPosition } = (await request.json()) as {
-      resume: string;
-      targetPosition?: string;
-    };
-
-    if (!resume || resume.trim().length === 0) {
-      return new Response(JSON.stringify({ error: "请输入简历内容" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
-    }
+    const body = (await request.json()) as OptimizeRequest;
+    const { resume, targetPosition, imageDataUri, isImage } = body;
 
     const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
     const config = new Config();
     const client = new LLMClient(config, customHeaders);
 
-    const userContent = targetPosition
-      ? `以下是我的简历内容，我的目标职位是"${targetPosition}"，请针对该职位进行优化：\n\n${resume}`
-      : `以下是我的简历内容，请进行全面优化：\n\n${resume}`;
+    // Determine the model: use vision model for image inputs
+    const model = isImage && imageDataUri
+      ? "doubao-seed-2-0-pro-260215"
+      : "doubao-seed-2-0-lite-260215";
 
-    const messages = [
-      { role: "system" as const, content: SYSTEM_PROMPT },
-      { role: "user" as const, content: userContent },
-    ];
+    let messages: Array<{
+      role: "system" | "user" | "assistant";
+      content: string | Array<{
+        type: "text" | "image_url";
+        text?: string;
+        image_url?: { url: string; detail?: "high" | "low" };
+      }>;
+    }>;
+
+    if (isImage && imageDataUri) {
+      // Image mode: first extract text, then optimize
+      // Step 1: Extract text from image using vision model
+      const extractionMessages = [
+        {
+          role: "system" as const,
+          content: IMAGE_EXTRACTION_PROMPT,
+        },
+        {
+          role: "user" as const,
+          content: [
+            {
+              type: "image_url" as const,
+              image_url: { url: imageDataUri, detail: "high" as const },
+            },
+            {
+              type: "text" as const,
+              text: "请提取这张简历图片中的所有文字内容。",
+            },
+          ],
+        },
+      ];
+
+      // Extract text first via non-streaming call
+      const extractionResponse = await client.invoke(extractionMessages, {
+        model: "doubao-seed-2-0-pro-260215",
+        temperature: 0.1,
+      });
+
+      const extractedText = extractionResponse.content;
+
+      if (!extractedText || extractedText.trim().length === 0) {
+        return new Response(
+          JSON.stringify({ error: "无法从图片中识别简历内容，请重新上传更清晰的图片" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      // Step 2: Optimize the extracted text (streaming)
+      const userContent = targetPosition
+        ? `以下是从图片中提取的简历内容，我的目标职位是"${targetPosition}"，请针对该职位进行优化：\n\n${extractedText}`
+        : `以下是从图片中提取的简历内容，请进行全面优化：\n\n${extractedText}`;
+
+      messages = [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: userContent },
+      ];
+    } else {
+      // Text mode
+      if (!resume || resume.trim().length === 0) {
+        return new Response(
+          JSON.stringify({ error: "请输入简历内容" }),
+          { status: 400, headers: { "Content-Type": "application/json" } }
+        );
+      }
+
+      const userContent = targetPosition
+        ? `以下是我的简历内容，我的目标职位是"${targetPosition}"，请针对该职位进行优化：\n\n${resume}`
+        : `以下是我的简历内容，请进行全面优化：\n\n${resume}`;
+
+      messages = [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: userContent },
+      ];
+    }
 
     const stream = client.stream(messages, {
-      model: "doubao-seed-2-0-lite-260215",
+      model,
       temperature: 0.7,
     });
 
