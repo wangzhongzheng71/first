@@ -98,6 +98,12 @@ export default function HistoryPage() {
             <h1 className="text-xl font-semibold text-[#1A1A1A]">面试历史记录</h1>
           </div>
           <Link
+            href="/jobs"
+            className="text-xs px-3 py-1.5 rounded-lg border border-[#E5E5E0] hover:bg-[#FEF3C7] hover:border-[#D97706] text-[#6B7280] hover:text-[#92400E] transition-all"
+          >
+            大厂招聘
+          </Link>
+          <Link
             href="/interview"
             className="px-4 py-2 bg-[#D97706] text-white rounded-lg hover:bg-[#B45309] transition-all hover:-translate-y-0.5 hover:shadow-md text-sm font-medium"
           >

@@ -291,6 +291,18 @@ export default function Home() {
               </svg>
               历史
             </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="gap-1.5 h-8 text-xs"
+              onClick={() => { window.location.href = "/jobs"; }}
+            >
+              <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <rect x="2" y="7" width="20" height="14" rx="2" ry="2" />
+                <path d="M16 3h-8l-2 4h12l-2-4z" />
+              </svg>
+              大厂招聘
+            </Button>
           </div>
         </div>
       </header>

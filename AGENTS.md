@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传文件，AI 流式输出优化结果；还支持 AI 语音模拟面试，实时语音交互；面试记录自动保存至 Supabase，支持查看历史和评分详情。
+ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传文件，AI 流式输出优化结果；支持 AI 语音模拟面试，实时语音交互；面试记录自动保存至 Supabase，支持查看历史和评分详情；大厂招聘信息浏览，简历适配度与投递成功率评估。
 
 ## 版本技术栈
 
@@ -22,6 +22,8 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 ├── scripts/                # 构建与启动脚本
 ├── src/
 │   ├── server.ts           # 自定义服务器（HTTP + WS 共用 5000 端口）
+│   ├── data/
+│   │   └── jobs.ts         # 大厂招聘数据（字节/腾讯/阿里等12个岗位）
 │   ├── storage/
 │   │   └── database/       # Supabase 数据库层
 │   │       ├── supabase-client.ts  # Supabase 客户端初始化
@@ -33,6 +35,8 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 │   │   │   │   └── route.ts
 │   │   │   ├── parse-resume/   # 文件解析 API（PDF/Word/图片）
 │   │   │   │   └── route.ts
+│   │   │   ├── match-assessment/ # 适配度评估 API（SSE 流式）
+│   │   │   │   └── route.ts
 │   │   │   └── interview-records/  # 面试记录 CRUD API
 │   │   │       ├── route.ts         # GET 列表 / POST 创建
 │   │   │       └── [id]/
@@ -42,6 +46,10 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 │   │   ├── history/        # 面试历史列表页面
 │   │   │   └── page.tsx
 │   │   ├── history/[id]/   # 面试详情页面
+│   │   │   └── page.tsx
+│   │   ├── jobs/           # 大厂招聘列表页面
+│   │   │   └── page.tsx
+│   │   ├── jobs/[id]/      # 职位详情与适配度评估页面
 │   │   │   └── page.tsx
 │   │   ├── globals.css     # 全局样式（琥珀金暖色调主题）
 │   │   ├── layout.tsx      # 根布局
@@ -78,12 +86,19 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 - 返回 SSE 流（`text/event-stream`），逐块输出优化结果
 - 使用 `coze-coding-dev-sdk` 的 `LLMClient.stream()` 方法
 - 图片模式使用视觉模型 `doubao-seed-2-0-pro-260215` 提取文字后再优化
+- 结果包含鼓励与肯定、简历评分、优化后简历、核心优化建议、关键词优化、打气寄语
 
 ### API 路由 `/api/parse-resume`
 
 - POST 方法，接收 multipart/form-data 文件上传
 - 支持 PDF（pdfjs-dist）、Word（mammoth）、图片（png/jpg/jpeg/webp）
 - 图片类型返回 base64 数据供视觉模型识别
+
+### API 路由 `/api/match-assessment`
+
+- POST 方法，接收 `{ resume: string, job: JobPost }`
+- 返回 SSE 流式评估结果
+- 评估内容：亮点肯定、适配度评估（技能/经验/学历/软技能四维度）、投递成功率评估、提升建议、鼓励寄语
 
 ### API 路由 `/api/interview-records`
 
@@ -97,9 +112,17 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 - 消息格式：`{ type: string, payload: unknown }`
 - 流程：start → question → audio(用户语音) → processing → question → ... → complete → feedback
 - ASR：用户语音 base64 → `ASRClient.recognize()` → 文字
-- LLM：`LLMClient.invoke()` 生成面试问题
-- TTS：`TTSClient.synthesize()` 将 AI 回复转为语音
+- LLM：`LLMClient.invoke()` 生成面试问题（HR 场景话术）
+- TTS：`TTSClient.synthesize()` 将 AI 回复转为语音（支持4种音色选择）
+- 无简历模式：使用引导式话术，先让候选人自我介绍
 - 面试结束后生成评估反馈，自动保存到 Supabase
+
+### 大厂招聘数据 `src/data/jobs.ts`
+
+- 包含12个岗位：字节跳动(3)、腾讯(2)、阿里巴巴(2)、美团、小米、拼多多、百度、华为
+- 涵盖前端、后端、AI、产品、数据、嵌入式等方向
+- 每个岗位包含完整的职责、要求（分维度）、福利待遇
+- 支持公司筛选、类型筛选、关键词搜索
 
 ### 数据库表 `interview_records`
 
@@ -109,8 +132,10 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 
 ### 前端页面
 
-- 主页：分栏布局，左栏输入、右栏结果，顶部导航含 AI 面试和历史入口
-- 面试页：电话风格 UI，聊天气泡布局，按住说话录音
+- 主页：分栏布局，左栏输入、右栏结果，顶部导航含 AI 面试、历史、大厂招聘入口
+- 面试页：电话风格 UI，聊天气泡布局，按住说话录音，音色选择
+- 招聘列表页：公司/类型筛选，搜索，卡片式展示
+- 招聘详情页：岗位信息 + 简历适配度评估（SSE 流式）
 - 历史列表页：卡片式展示，显示职位/评分/日期，支持删除
 - 历史详情页：完整面试回顾，评分雷达图，评估报告，对话记录，音频回放
 
