@@ -1,5 +1,6 @@
 import { WebSocket, type WebSocketServer } from 'ws';
 import { LLMClient, TTSClient, ASRClient, Config } from 'coze-coding-dev-sdk';
+import { getSupabaseClient } from '@/storage/database/supabase-client';
 
 interface WsMessage {
   type: string;
@@ -18,6 +19,14 @@ interface InterviewSession {
   round: number;
   maxRounds: number;
   isComplete: boolean;
+  startTime: number;
+  displayMessages: DisplayMessage[];
+}
+
+interface DisplayMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  audioUrl?: string;
 }
 
 const INTERVIEW_SYSTEM_PROMPT = `你是一位专业的面试官，正在进行一场模拟面试。你需要根据候选人的简历和目标职位，提出有针对性的面试问题。
@@ -81,6 +90,8 @@ export function setupInterviewHandler(wss: WebSocketServer) {
             round: 0,
             maxRounds: 8,
             isComplete: false,
+            startTime: Date.now(),
+            displayMessages: [],
           };
 
           // Add resume context to the conversation
@@ -106,6 +117,8 @@ export function setupInterviewHandler(wss: WebSocketServer) {
               maxRounds: session.maxRounds,
             },
           }));
+
+          session.displayMessages.push({ role: 'assistant', content: aiResponse, audioUrl });
         }
 
         if (msg.type === 'interview:audio') {
@@ -134,6 +147,7 @@ export function setupInterviewHandler(wss: WebSocketServer) {
 
           // Step 2: Add user text to conversation history
           session.history.push({ role: 'user', content: userText });
+          session.displayMessages.push({ role: 'user', content: userText });
           session.round++;
 
           // Step 3: Check if interview should end
@@ -162,6 +176,9 @@ export function setupInterviewHandler(wss: WebSocketServer) {
               type: 'interview:feedback',
               payload: { feedback },
             }));
+
+            // Save interview record to database
+            await saveInterviewRecord(session, feedback);
 
             sessions.delete(sessionId);
             return;
@@ -211,6 +228,9 @@ export function setupInterviewHandler(wss: WebSocketServer) {
               type: 'interview:feedback',
               payload: { feedback },
             }));
+
+            // Save interview record to database
+            await saveInterviewRecord(session, feedback);
 
             sessions.delete(sessionId);
           }
@@ -317,4 +337,63 @@ async function generateFeedback(session: InterviewSession): Promise<string> {
   });
 
   return response.content;
+}
+
+function parseScoreFromFeedback(feedback: string): number | null {
+  // Try to extract score like "综合评分：7分" or "8/10" or "评分：7"
+  const patterns = [
+    /综合评分[：:]\s*(\d+)\s*[分/]/,
+    /评分[：:]\s*(\d+)/,
+    /(\d+)\s*[/／]\s*10/,
+    /(\d+)\s*分/,
+  ];
+  for (const pattern of patterns) {
+    const match = feedback.match(pattern);
+    if (match) {
+      const score = parseInt(match[1], 10);
+      if (score >= 1 && score <= 10) return score;
+    }
+  }
+  return null;
+}
+
+function parseSection(feedback: string, sectionHeader: string): string | null {
+  // Extract a section between ## headers
+  const regex = new RegExp(`##\\s*${sectionHeader}[\\s\\S]*?(?=##|$)`, 'i');
+  const match = feedback.match(regex);
+  if (!match) return null;
+  // Remove the header itself
+  const content = match[0].replace(/^##\s*[^\n]+\n?/, '').trim();
+  return content || null;
+}
+
+async function saveInterviewRecord(session: InterviewSession, feedback: string): Promise<void> {
+  try {
+    const score = parseScoreFromFeedback(feedback);
+    const summary = parseSection(feedback, '面试总体评分');
+    const strengths = parseSection(feedback, '优势表现');
+    const improvements = parseSection(feedback, '改进建议');
+    const tips = parseSection(feedback, '面试技巧建议');
+
+    const dbClient = getSupabaseClient();
+    const { error } = await dbClient.from('interview_records').insert({
+      resume_text: session.resume,
+      target_position: session.targetPosition || null,
+      score,
+      summary,
+      strengths,
+      improvements,
+      tips,
+      messages: session.displayMessages,
+      question_count: session.round,
+      duration_seconds: Math.round((Date.now() - session.startTime) / 1000),
+      status: 'completed',
+    });
+
+    if (error) {
+      console.error('保存面试记录失败:', error.message);
+    }
+  } catch (error) {
+    console.error('保存面试记录异常:', error);
+  }
 }

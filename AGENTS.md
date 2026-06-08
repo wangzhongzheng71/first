@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传文件，AI 流式输出优化结果；还支持 AI 语音模拟面试，实时语音交互。
+ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传文件，AI 流式输出优化结果；还支持 AI 语音模拟面试，实时语音交互；面试记录自动保存至 Supabase，支持查看历史和评分详情。
 
 ## 版本技术栈
 
@@ -12,6 +12,7 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 - **UI 组件**: shadcn/ui (基于 Radix UI)
 - **Styling**: Tailwind CSS 4
 - **AI**: coze-coding-dev-sdk (LLM + TTS + ASR)
+- **数据库**: Supabase (Drizzle ORM)
 - **实时通信**: WebSocket (ws 库，自定义 server.ts)
 
 ## 目录结构
@@ -21,13 +22,26 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 ├── scripts/                # 构建与启动脚本
 ├── src/
 │   ├── server.ts           # 自定义服务器（HTTP + WS 共用 5000 端口）
+│   ├── storage/
+│   │   └── database/       # Supabase 数据库层
+│   │       ├── supabase-client.ts  # Supabase 客户端初始化
+│   │       └── shared/
+│   │           └── schema.ts       # Drizzle 表结构定义
 │   ├── app/
 │   │   ├── api/
-│   │   │   ├── optimize/   # 简历优化 API（SSE 流式）
+│   │   │   ├── optimize/       # 简历优化 API（SSE 流式）
 │   │   │   │   └── route.ts
-│   │   │   └── parse-resume/ # 文件解析 API（PDF/Word/图片）
-│   │   │       └── route.ts
+│   │   │   ├── parse-resume/   # 文件解析 API（PDF/Word/图片）
+│   │   │   │   └── route.ts
+│   │   │   └── interview-records/  # 面试记录 CRUD API
+│   │   │       ├── route.ts         # GET 列表 / POST 创建
+│   │   │       └── [id]/
+│   │   │           └── route.ts     # GET 详情 / DELETE 删除
 │   │   ├── interview/      # AI 面试页面
+│   │   │   └── page.tsx
+│   │   ├── history/        # 面试历史列表页面
+│   │   │   └── page.tsx
+│   │   ├── history/[id]/   # 面试详情页面
 │   │   │   └── page.tsx
 │   │   ├── globals.css     # 全局样式（琥珀金暖色调主题）
 │   │   ├── layout.tsx      # 根布局
@@ -71,6 +85,13 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 - 支持 PDF（pdfjs-dist）、Word（mammoth）、图片（png/jpg/jpeg/webp）
 - 图片类型返回 base64 数据供视觉模型识别
 
+### API 路由 `/api/interview-records`
+
+- GET：获取面试历史列表（按时间倒序，最新20条）
+- POST：创建面试记录，字段包括简历文本、目标职位、评分、评估摘要、优势/改进/技巧、对话消息、问题数、时长
+- `/api/interview-records/[id]` GET：获取面试详情（含完整对话记录）
+- `/api/interview-records/[id]` DELETE：删除面试记录
+
 ### WebSocket 面试 `/ws/interview`
 
 - 消息格式：`{ type: string, payload: unknown }`
@@ -78,14 +99,20 @@ ResumeAI - AI 简历优化与模拟面试助手。用户可粘贴简历或上传
 - ASR：用户语音 base64 → `ASRClient.recognize()` → 文字
 - LLM：`LLMClient.invoke()` 生成面试问题
 - TTS：`TTSClient.synthesize()` 将 AI 回复转为语音
-- 面试结束后生成评估反馈
+- 面试结束后生成评估反馈，自动保存到 Supabase
 
-### 前端面试页面
+### 数据库表 `interview_records`
 
-- 浏览器 MediaRecorder API 录音，按住说话
-- WebSocket 实时通信
-- 自动播放 AI 语音回复
-- 面试结束后展示评估报告
+- 使用 Drizzle ORM + Supabase
+- 字段：id(uuid), resume_text, target_position, score, summary, strengths, improvements, tips, messages(jsonb), question_count, duration_seconds, status, created_at
+- RLS 已启用，使用 service_role_key 访问
+
+### 前端页面
+
+- 主页：分栏布局，左栏输入、右栏结果，顶部导航含 AI 面试和历史入口
+- 面试页：电话风格 UI，聊天气泡布局，按住说话录音
+- 历史列表页：卡片式展示，显示职位/评分/日期，支持删除
+- 历史详情页：完整面试回顾，评分雷达图，评估报告，对话记录，音频回放
 
 ### 设计风格
 

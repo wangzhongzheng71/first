@@ -280,6 +280,21 @@ export default function InterviewPage() {
               面试进行中
             </Badge>
           )}
+          {(phase === "idle" || phase === "feedback") && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5"
+              onClick={() => { window.location.href = "/history"; }}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 8v4l3 3" />
+                <path d="M3.05 11a9 9 0 1 1 .5 4" />
+                <path d="M3 16V11h5" />
+              </svg>
+              历史记录
+            </Button>
+          )}
         </div>
       </header>
 

@@ -336,6 +336,21 @@ export default function Home() {
               </svg>
               AI 面试
             </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground"
+              onClick={() => {
+                window.location.href = "/history";
+              }}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 8v4l3 3" />
+                <path d="M3.05 11a9 9 0 1 1 .5 4" />
+                <path d="M3 16V11h5" />
+              </svg>
+              历史记录
+            </Button>
           </div>
         </div>
       </header>
