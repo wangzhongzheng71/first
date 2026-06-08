@@ -1,0 +1,320 @@
+import { WebSocket, type WebSocketServer } from 'ws';
+import { LLMClient, TTSClient, ASRClient, Config } from 'coze-coding-dev-sdk';
+
+interface WsMessage {
+  type: string;
+  payload: unknown;
+}
+
+interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+interface InterviewSession {
+  resume: string;
+  targetPosition: string;
+  history: ChatMessage[];
+  round: number;
+  maxRounds: number;
+  isComplete: boolean;
+}
+
+const INTERVIEW_SYSTEM_PROMPT = `你是一位专业的面试官，正在进行一场模拟面试。你需要根据候选人的简历和目标职位，提出有针对性的面试问题。
+
+面试规则：
+1. 每次只问一个问题，等待候选人回答后再问下一个
+2. 问题应该从浅入深，先问基础问题，再逐步深入
+3. 对候选人的回答给予简短的反馈（肯定或指出不足），然后自然过渡到下一个问题
+4. 问题类型包括：自我介绍、项目经验、技术能力、团队协作、解决问题能力、职业规划等
+5. 语气专业但友善，像真实的面试官一样
+6. 每次回复控制在100字以内，简洁有力
+7. 不要一次问多个问题
+
+回复格式要求：
+- 直接说面试的内容，不要加"面试官："等前缀
+- 语言自然口语化，像真正在说话一样
+- 适当使用语气词，让对话更自然`;
+
+const FEEDBACK_PROMPT = `你是一位资深面试评估专家。请根据以下面试记录，给出详细的面试评估反馈。
+
+请按以下结构输出：
+
+## 🎯 面试总体评分
+给出1-10分的综合评分，并简要说明理由。
+
+## 💪 优势表现
+列出候选人在面试中表现突出的2-3个方面。
+
+## 📈 改进建议
+列出2-3个需要改进的方面，每条包含具体建议。
+
+## 🎓 面试技巧建议
+给出2-3条面试技巧建议，帮助候选人在真实面试中表现更好。
+
+## 📋 关键问题回顾
+回顾面试中最具挑战性的1-2个问题，给出更理想的回答示范。`;
+
+const sessions = new Map<string, InterviewSession>();
+
+export function setupInterviewHandler(wss: WebSocketServer) {
+  wss.on('connection', (ws: WebSocket) => {
+    let sessionId = '';
+
+    ws.on('message', async (raw: Buffer) => {
+      try {
+        const msg: WsMessage = JSON.parse(raw.toString());
+
+        if (msg.type === 'ping') {
+          ws.send(JSON.stringify({ type: 'pong', payload: null }));
+          return;
+        }
+
+        if (msg.type === 'interview:start') {
+          const payload = msg.payload as { resume: string; targetPosition?: string };
+          sessionId = Date.now().toString(36) + Math.random().toString(36).slice(2);
+          
+          const session: InterviewSession = {
+            resume: payload.resume,
+            targetPosition: payload.targetPosition || '',
+            history: [{ role: 'system', content: INTERVIEW_SYSTEM_PROMPT }],
+            round: 0,
+            maxRounds: 8,
+            isComplete: false,
+          };
+
+          // Add resume context to the conversation
+          const contextMsg = payload.targetPosition
+            ? `我是来面试"${payload.targetPosition}"职位的。以下是我的简历：\n\n${payload.resume}`
+            : `以下是我的简历：\n\n${payload.resume}`;
+
+          session.history.push({ role: 'user', content: contextMsg });
+
+          sessions.set(sessionId, session);
+
+          // Generate first question
+          const aiResponse = await generateAIResponse(session);
+          const audioUrl = await generateTTS(aiResponse);
+
+          ws.send(JSON.stringify({
+            type: 'interview:question',
+            payload: {
+              sessionId,
+              text: aiResponse,
+              audioUrl,
+              round: session.round,
+              maxRounds: session.maxRounds,
+            },
+          }));
+        }
+
+        if (msg.type === 'interview:audio') {
+          const payload = msg.payload as { audioData: string; format?: string };
+          const session = sessions.get(sessionId);
+
+          if (!session) {
+            ws.send(JSON.stringify({ type: 'error', payload: { message: '面试会话不存在' } }));
+            return;
+          }
+
+          // Step 1: ASR - convert audio to text
+          ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'recognizing' } }));
+
+          const userText = await recognizeSpeech(payload.audioData, payload.format);
+
+          if (!userText || userText.trim().length === 0) {
+            ws.send(JSON.stringify({
+              type: 'interview:error',
+              payload: { message: '未能识别您的语音，请重新说一遍' },
+            }));
+            return;
+          }
+
+          ws.send(JSON.stringify({ type: 'interview:recognized', payload: { text: userText } }));
+
+          // Step 2: Add user text to conversation history
+          session.history.push({ role: 'user', content: userText });
+          session.round++;
+
+          // Step 3: Check if interview should end
+          if (session.round >= session.maxRounds) {
+            session.isComplete = true;
+            
+            const closingMsg = '好的，今天的面试就到这里。感谢你的参与，我会给你一份详细的面试评估反馈。';
+            const audioUrl = await generateTTS(closingMsg);
+
+            session.history.push({ role: 'assistant', content: closingMsg });
+
+            ws.send(JSON.stringify({
+              type: 'interview:complete',
+              payload: {
+                text: closingMsg,
+                audioUrl,
+                round: session.round,
+              },
+            }));
+
+            // Generate feedback
+            ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'generating_feedback' } }));
+            const feedback = await generateFeedback(session);
+
+            ws.send(JSON.stringify({
+              type: 'interview:feedback',
+              payload: { feedback },
+            }));
+
+            sessions.delete(sessionId);
+            return;
+          }
+
+          // Step 4: Generate AI response
+          ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'thinking' } }));
+          const aiResponse = await generateAIResponse(session);
+          
+          // Step 5: TTS
+          ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'speaking' } }));
+          const audioUrl = await generateTTS(aiResponse);
+
+          ws.send(JSON.stringify({
+            type: 'interview:question',
+            payload: {
+              sessionId,
+              text: aiResponse,
+              audioUrl,
+              round: session.round,
+              maxRounds: session.maxRounds,
+            },
+          }));
+        }
+
+        if (msg.type === 'interview:end') {
+          const session = sessions.get(sessionId);
+          if (session) {
+            session.isComplete = true;
+
+            const closingMsg = '好的，面试提前结束。让我为你生成面试评估反馈。';
+            const audioUrl = await generateTTS(closingMsg);
+
+            ws.send(JSON.stringify({
+              type: 'interview:complete',
+              payload: {
+                text: closingMsg,
+                audioUrl,
+                round: session.round,
+              },
+            }));
+
+            ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'generating_feedback' } }));
+            const feedback = await generateFeedback(session);
+
+            ws.send(JSON.stringify({
+              type: 'interview:feedback',
+              payload: { feedback },
+            }));
+
+            sessions.delete(sessionId);
+          }
+        }
+      } catch (error) {
+        console.error('Interview handler error:', error);
+        ws.send(JSON.stringify({
+          type: 'interview:error',
+          payload: { message: error instanceof Error ? error.message : '处理面试请求时出错' },
+        }));
+      }
+    });
+
+    ws.on('close', () => {
+      if (sessionId) {
+        sessions.delete(sessionId);
+      }
+    });
+  });
+}
+
+async function generateAIResponse(session: InterviewSession): Promise<string> {
+  const config = new Config();
+  const client = new LLMClient(config);
+
+  const response = await client.invoke(session.history, {
+    model: 'doubao-seed-2-0-lite-260215',
+    temperature: 0.8,
+  });
+
+  const content = response.content;
+  session.history.push({ role: 'assistant', content });
+  return content;
+}
+
+async function generateTTS(text: string): Promise<string> {
+  try {
+    const config = new Config();
+    const client = new TTSClient(config);
+
+    const response = await client.synthesize({
+      uid: 'interview-user',
+      text,
+      speaker: 'zh_male_m191_uranus_bigtts',
+      audioFormat: 'mp3',
+      sampleRate: 24000,
+    });
+
+    return response.audioUri;
+  } catch {
+    console.error('TTS failed, returning empty audio URL');
+    return '';
+  }
+}
+
+async function recognizeSpeech(audioData: string, format?: string): Promise<string> {
+  try {
+    const config = new Config();
+    const client = new ASRClient(config);
+
+    // If it's a URL, use URL; otherwise treat as base64
+    if (audioData.startsWith('http')) {
+      const result = await client.recognize({
+        uid: 'interview-user',
+        url: audioData,
+      });
+      return result.text;
+    }
+
+    // Strip data URL prefix if present
+    const base64Data = audioData.replace(/^data:audio\/[^;]+;base64,/, '');
+    
+    const result = await client.recognize({
+      uid: 'interview-user',
+      base64Data,
+    });
+    return result.text;
+  } catch (error) {
+    console.error('ASR failed:', error);
+    return '';
+  }
+}
+
+async function generateFeedback(session: InterviewSession): Promise<string> {
+  const config = new Config();
+  const client = new LLMClient(config);
+
+  const interviewTranscript = session.history
+    .filter((m) => m.role !== 'system')
+    .map((m) => `${m.role === 'user' ? '候选人' : '面试官'}：${m.content}`)
+    .join('\n\n');
+
+  const feedbackMessages: ChatMessage[] = [
+    { role: 'system', content: FEEDBACK_PROMPT },
+    {
+      role: 'user',
+      content: `候选人的目标职位是：${session.targetPosition || '未指定'}\n\n简历内容：\n${session.resume}\n\n面试记录：\n${interviewTranscript}`,
+    },
+  ];
+
+  const response = await client.invoke(feedbackMessages, {
+    model: 'doubao-seed-2-0-lite-260215',
+    temperature: 0.5,
+  });
+
+  return response.content;
+}

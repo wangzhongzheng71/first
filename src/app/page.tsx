@@ -304,22 +304,39 @@ export default function Home() {
               </p>
             </div>
           </div>
-          <Badge
-            variant="secondary"
-            className="gap-1.5 border border-primary/20 bg-primary/5 text-primary"
-          >
-            <span className="relative flex h-2 w-2">
-              {isLoading && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
-              )}
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
-            </span>
-            {status === "idle" && "就绪"}
-            {status === "loading" && "分析中"}
-            {status === "streaming" && "生成中"}
-            {status === "done" && "已完成"}
-            {status === "error" && "出错"}
-          </Badge>
+          <div className="flex items-center gap-3">
+            <Badge
+              variant="secondary"
+              className="gap-1.5 border border-primary/20 bg-primary/5 text-primary"
+            >
+              <span className="relative flex h-2 w-2">
+                {isLoading && (
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary opacity-75" />
+                )}
+                <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
+              </span>
+              {status === "idle" && "就绪"}
+              {status === "loading" && "分析中"}
+              {status === "streaming" && "生成中"}
+              {status === "done" && "已完成"}
+              {status === "error" && "出错"}
+            </Badge>
+            <Button
+              variant="outline"
+              size="sm"
+              className="gap-1.5 border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 hover:text-primary"
+              onClick={() => {
+                sessionStorage.setItem("interview-resume", resume);
+                sessionStorage.setItem("interview-position", targetPosition);
+                window.location.href = "/interview";
+              }}
+            >
+              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+              </svg>
+              AI 面试
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -331,7 +348,7 @@ export default function Home() {
             { icon: "📁", title: "多格式上传", desc: "PDF/Word/图片" },
             { icon: "📊", title: "专业评分", desc: "全方位简历诊断" },
             { icon: "✨", title: "智能重写", desc: "动作动词+量化成果" },
-            { icon: "💡", title: "优化建议", desc: "逐条改进指导" },
+            { icon: "📞", title: "AI 模拟面试", desc: "语音实时面试" },
           ].map((feature) => (
             <div
               key={feature.title}
