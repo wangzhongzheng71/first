@@ -70,6 +70,30 @@ const INTERVIEW_SYSTEM_PROMPT = `你是一位资深的 HR 面试官，拥有超�
 - 语言自然口语化，像真正在说话一样
 - 适当使用语气词和鼓励性表达，让对话更自然温暖`;
 
+const NO_RESUME_SYSTEM_PROMPT = `你是一位资深的 HR 面试官，拥有超过10年的人才招聘经验，擅长从 HR 视角进行行为面试。当前候选人没有提供简历，你需要通过对话逐步了解候选人的背景，同时进行面试。
+
+面试规则：
+1. 每次只问一个问题，等待候选人回答后再问下一个
+2. 第一轮请先友好地引导候选人做自我介绍，了解其基本情况（姓名、工作年限、行业方向等）
+3. 根据候选人的回答，逐步深入了解其职业背景，自然过渡到 HR 面试核心维度：
+   - 工作经历与职业发展
+   - 离职原因与求职动机
+   - 职业规划与发展方向
+   - 团队协作与沟通能力
+   - 压力应对与问题解决
+   - 优势与不足自我认知
+   - 期望薪资与工作偏好
+4. 对候选人的回答给予简短而温暖的反馈，用鼓励性语言增强其信心
+5. 语言专业且友善，像真实的 HR 面试官一样，营造轻松的面试氛围
+6. 每次回复控制在100字以内，简洁有力
+7. 不要一次问多个问题
+8. 如果候选人回答较简短，可以适当追问细节
+
+回复格式要求：
+- 直接说面试的内容，不要加"面试官："等前缀
+- 语言自然口语化，像真正在说话一样
+- 语气要亲切温和，缓解没有准备简历的紧张感`;
+
 const FEEDBACK_PROMPT = `你是一位资深的面试评估专家和职业发展顾问。请根据以下面试记录，给出详细、温暖且有建设性的面试评估反馈。
 
 请按以下结构输出：
@@ -111,14 +135,17 @@ export function setupInterviewHandler(wss: WebSocketServer) {
         }
 
         if (msg.type === 'interview:start') {
-          const payload = msg.payload as { resume: string; targetPosition?: string; speaker?: string };
+          const payload = msg.payload as { resume?: string; targetPosition?: string; speaker?: string };
           sessionId = Date.now().toString(36) + Math.random().toString(36).slice(2);
           
           const speakerKey = payload.speaker || 'professional_male';
+          const hasResume = !!(payload.resume && payload.resume.trim());
+          const systemPrompt = hasResume ? INTERVIEW_SYSTEM_PROMPT : NO_RESUME_SYSTEM_PROMPT;
+
           const session: InterviewSession = {
-            resume: payload.resume,
+            resume: payload.resume || '',
             targetPosition: payload.targetPosition || '',
-            history: [{ role: 'system', content: INTERVIEW_SYSTEM_PROMPT }],
+            history: [{ role: 'system', content: systemPrompt }],
             round: 0,
             maxRounds: 8,
             isComplete: false,
@@ -127,12 +154,17 @@ export function setupInterviewHandler(wss: WebSocketServer) {
             speaker: VOICE_OPTIONS[speakerKey] || VOICE_OPTIONS['professional_male'],
           };
 
-          // Add resume context to the conversation
-          const contextMsg = payload.targetPosition
-            ? `我是来面试"${payload.targetPosition}"职位的。以下是我的简历：\n\n${payload.resume}`
-            : `以下是我的简历：\n\n${payload.resume}`;
-
-          session.history.push({ role: 'user', content: contextMsg });
+          // Add context to the conversation
+          if (hasResume) {
+            const contextMsg = payload.targetPosition
+              ? `我是来面试"${payload.targetPosition}"职位的。以下是我的简历：\n\n${payload.resume}`
+              : `以下是我的简历：\n\n${payload.resume}`;
+            session.history.push({ role: 'user', content: contextMsg });
+          } else if (payload.targetPosition) {
+            session.history.push({ role: 'user', content: `我准备面试"${payload.targetPosition}"职位，但我没有带简历，希望能通过交谈来展示自己。` });
+          } else {
+            session.history.push({ role: 'user', content: '你好，我没有准备简历，希望能参加一次模拟面试，通过交谈来展示我的能力和背景。' });
+          }
 
           sessions.set(sessionId, session);
 
@@ -370,11 +402,16 @@ async function generateFeedback(session: InterviewSession): Promise<string> {
     .map((m) => `${m.role === 'user' ? '候选人' : '面试官'}：${m.content}`)
     .join('\n\n');
 
+  const hasResume = !!(session.resume && session.resume.trim());
+  const resumeSection = hasResume
+    ? `\n\n简历内容：\n${session.resume}`
+    : '\n\n（候选人未提供简历，通过面试对话了解其背景）';
+
   const feedbackMessages: ChatMessage[] = [
     { role: 'system', content: FEEDBACK_PROMPT },
     {
       role: 'user',
-      content: `候选人的目标职位是：${session.targetPosition || '未指定'}\n\n简历内容：\n${session.resume}\n\n面试记录：\n${interviewTranscript}`,
+      content: `候选人的目标职位是：${session.targetPosition || '未指定'}${resumeSection}\n\n面试记录：\n${interviewTranscript}`,
     },
   ];
 

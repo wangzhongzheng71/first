@@ -55,12 +55,17 @@ export default function InterviewPage() {
 
   const [resume, setResume] = useState("");
   const [targetPosition, setTargetPosition] = useState("");
+  const [positionInput, setPositionInput] = useState("");
+  const [noResumeMode, setNoResumeMode] = useState(false);
 
   useEffect(() => {
     const savedResume = sessionStorage.getItem("interview-resume") || "";
     const savedPosition = sessionStorage.getItem("interview-position") || "";
     setResume(savedResume);
     setTargetPosition(savedPosition);
+    if (!savedResume) {
+      setNoResumeMode(true);
+    }
   }, []);
 
   useEffect(() => {
@@ -197,6 +202,8 @@ export default function InterviewPage() {
     setFeedback("");
     setRound(0);
 
+    const finalTargetPosition = targetPosition || positionInput;
+
     const conn = createWsConnection({
       path: "/ws/interview",
       onOpen: () => {
@@ -204,7 +211,7 @@ export default function InterviewPage() {
         setProcessingStage("thinking");
         conn.send({
           type: "interview:start",
-          payload: { resume, targetPosition, speaker: selectedVoice },
+          payload: { resume, targetPosition: finalTargetPosition, speaker: selectedVoice },
         });
       },
       onMessage: (msg: WsMessage) => {
@@ -219,7 +226,7 @@ export default function InterviewPage() {
     });
 
     wsRef.current = conn;
-  }, [resume, targetPosition, phase, selectedVoice, handleWsMessage]);
+  }, [resume, targetPosition, positionInput, phase, selectedVoice, handleWsMessage]);
 
   const changeVoice = useCallback((voiceKey: string) => {
     setSelectedVoice(voiceKey);
@@ -374,22 +381,73 @@ export default function InterviewPage() {
             <div className="text-center">
               <h2 className="text-xl font-semibold text-foreground">AI 模拟面试</h2>
               <p className="mt-1.5 max-w-sm text-sm text-muted-foreground leading-relaxed">
-                基于你的简历，HR 面试官将通过语音进行模拟面试，<br />帮助你提前适应真实面试场景
+                {resume
+                  ? <>基于你的简历，HR 面试官将通过语音进行模拟面试，<br />帮助你提前适应真实面试场景</>
+                  : <>HR 面试官将通过语音与你交谈，<br />即使没有简历也能进行模拟面试</>
+                }
               </p>
             </div>
 
             {!resume ? (
-              <Card className="w-full max-w-md border-dashed">
-                <CardContent className="flex flex-col items-center gap-2.5 py-6 text-center">
-                  <svg className="h-7 w-7 text-muted-foreground" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
-                    <path d="M14 2v6h6" />
-                  </svg>
-                  <p className="text-sm font-medium text-foreground">请先在首页输入简历</p>
-                  <p className="text-xs text-muted-foreground">返回首页粘贴简历或上传文件后，再开始面试</p>
-                  <Button variant="outline" size="sm" onClick={goBack} className="mt-1">返回首页</Button>
-                </CardContent>
-              </Card>
+              <div className="flex flex-col items-center gap-5 w-full max-w-md">
+                {/* No resume mode */}
+                <div className="w-full">
+                  <label className="text-xs font-medium text-muted-foreground mb-1.5 block text-center">
+                    目标职位（选填，帮助面试官针对性提问）
+                  </label>
+                  <input
+                    type="text"
+                    value={positionInput}
+                    onChange={(e) => setPositionInput(e.target.value)}
+                    placeholder="例如：前端开发工程师、产品经理、数据分析师..."
+                    className="w-full rounded-lg border border-border bg-card px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-all"
+                  />
+                </div>
+
+                {/* Voice selection */}
+                <div className="w-full">
+                  <p className="text-xs font-medium text-muted-foreground mb-2 text-center">选择面试官音色</p>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    {VOICE_OPTIONS.map((voice) => (
+                      <button
+                        key={voice.key}
+                        onClick={() => setSelectedVoice(voice.key)}
+                        className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-all border ${
+                          selectedVoice === voice.key
+                            ? "border-primary bg-primary/10 text-primary font-medium"
+                            : "border-border bg-card text-muted-foreground hover:border-primary/30 hover:bg-primary/5"
+                        }`}
+                      >
+                        <span>{voice.icon}</span>
+                        {voice.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 border border-border">
+                    <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" x2="12" y1="19" y2="22" /></svg>
+                    语音面试
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 border border-border">
+                    {maxRounds} 轮问答
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 border border-amber-200 text-amber-700">
+                    无简历模式
+                  </span>
+                </div>
+
+                <div className="flex flex-col items-center gap-2">
+                  <Button size="lg" onClick={startInterview} className="gap-2 px-10 h-12 text-base">
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
+                    </svg>
+                    开始面试
+                  </Button>
+                  <p className="text-[11px] text-muted-foreground/70">面试官将通过对话逐步了解你的背景</p>
+                </div>
+              </div>
             ) : (
               <div className="flex flex-col items-center gap-5 w-full max-w-md">
                 {/* Voice selection */}
