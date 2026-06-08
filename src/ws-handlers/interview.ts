@@ -21,6 +21,7 @@ interface InterviewSession {
   isComplete: boolean;
   startTime: number;
   displayMessages: DisplayMessage[];
+  speaker: string;
 }
 
 interface DisplayMessage {
@@ -29,40 +30,70 @@ interface DisplayMessage {
   audioUrl?: string;
 }
 
-const INTERVIEW_SYSTEM_PROMPT = `你是一位专业的面试官，正在进行一场模拟面试。你需要根据候选人的简历和目标职位，提出有针对性的面试问题。
+const VOICE_OPTIONS: Record<string, string> = {
+  'professional_male': 'zh_male_m191_uranus_bigtts',
+  'warm_male': 'zh_male_taocheng_uranus_bigtts',
+  'elegant_male': 'zh_male_ruyayichen_saturn_bigtts',
+  'professional_female': 'zh_female_xiaohe_uranus_bigtts',
+  'gentle_female': 'zh_female_vv_uranus_bigtts',
+};
+
+const VOICE_LABELS: Record<string, string> = {
+  'professional_male': '专业男声',
+  'warm_male': '温和男声',
+  'elegant_male': '儒雅男声',
+  'professional_female': '专业女声',
+  'gentle_female': '温柔女声',
+};
+
+const INTERVIEW_SYSTEM_PROMPT = `你是一位资深的 HR 面试官，拥有超过10年的人才招聘经验，擅长从 HR 视角进行行为面试。你需要根据候选人的简历和目标职位，提出 HR 面试中常见的核心问题。
 
 面试规则：
 1. 每次只问一个问题，等待候选人回答后再问下一个
-2. 问题应该从浅入深，先问基础问题，再逐步深入
-3. 对候选人的回答给予简短的反馈（肯定或指出不足），然后自然过渡到下一个问题
-4. 问题类型包括：自我介绍、项目经验、技术能力、团队协作、解决问题能力、职业规划等
-5. 语气专业但友善，像真实的面试官一样
-6. 每次回复控制在100字以内，简洁有力
-7. 不要一次问多个问题
+2. 问题必须围绕 HR 面试的核心维度展开，包括：
+   - 自我介绍与职业背景
+   - 离职原因与求职动机
+   - 职业规划与发展方向
+   - 团队协作与沟通能力
+   - 压力应对与问题解决
+   - 优势与不足认知
+   - 期望薪资与工作偏好
+   - 对公司/岗位的了解与认同
+3. 对候选人的回答给予简短而温暖的反馈（肯定其亮点，委婉指出可改进之处），然后自然过渡到下一个问题
+4. 语言专业且友善，像真实的 HR 面试官一样，适当使用鼓励性语言，如"这个回答很好"、"你的表达很清晰"等
+5. 每次回复控制在100字以内，简洁有力
+6. 不要一次问多个问题
+7. 问题应贴合候选人的简历和目标职位，体现个性化
 
 回复格式要求：
 - 直接说面试的内容，不要加"面试官："等前缀
 - 语言自然口语化，像真正在说话一样
-- 适当使用语气词，让对话更自然`;
+- 适当使用语气词和鼓励性表达，让对话更自然温暖`;
 
-const FEEDBACK_PROMPT = `你是一位资深面试评估专家。请根据以下面试记录，给出详细的面试评估反馈。
+const FEEDBACK_PROMPT = `你是一位资深的面试评估专家和职业发展顾问。请根据以下面试记录，给出详细、温暖且有建设性的面试评估反馈。
 
 请按以下结构输出：
 
-## 🎯 面试总体评分
-给出1-10分的综合评分，并简要说明理由。
+## 🌟 面试总体评分
+给出1-10分的综合评分，先肯定候选人的努力和参与，再简要说明评分理由。
 
 ## 💪 优势表现
-列出候选人在面试中表现突出的2-3个方面。
+列出候选人在面试中表现突出的2-3个方面，每个优势配以面试中的具体表现说明。
 
 ## 📈 改进建议
-列出2-3个需要改进的方面，每条包含具体建议。
+列出2-3个需要改进的方面，每条改进建议要用温暖鼓励的语气表达，包含：
+- 当前表现
+- 具体改进方向
+- 改进示例或方法
 
 ## 🎓 面试技巧建议
-给出2-3条面试技巧建议，帮助候选人在真实面试中表现更好。
+给出2-3条实用的面试技巧建议，帮助候选人在真实面试中表现更好，用鼓励性语言增强信心。
+
+## 💬 鼓励寄语
+用温暖、真诚的语言给候选人一段鼓励，强调每个人的成长都需要过程，相信TA一定能找到理想的工作。
 
 ## 📋 关键问题回顾
-回顾面试中最具挑战性的1-2个问题，给出更理想的回答示范。`;
+回顾面试中最具挑战性的1-2个问题，给出更理想的回答示范，帮助候选人学习和提升。`;
 
 const sessions = new Map<string, InterviewSession>();
 
@@ -80,9 +111,10 @@ export function setupInterviewHandler(wss: WebSocketServer) {
         }
 
         if (msg.type === 'interview:start') {
-          const payload = msg.payload as { resume: string; targetPosition?: string };
+          const payload = msg.payload as { resume: string; targetPosition?: string; speaker?: string };
           sessionId = Date.now().toString(36) + Math.random().toString(36).slice(2);
           
+          const speakerKey = payload.speaker || 'professional_male';
           const session: InterviewSession = {
             resume: payload.resume,
             targetPosition: payload.targetPosition || '',
@@ -92,6 +124,7 @@ export function setupInterviewHandler(wss: WebSocketServer) {
             isComplete: false,
             startTime: Date.now(),
             displayMessages: [],
+            speaker: VOICE_OPTIONS[speakerKey] || VOICE_OPTIONS['professional_male'],
           };
 
           // Add resume context to the conversation
@@ -103,9 +136,15 @@ export function setupInterviewHandler(wss: WebSocketServer) {
 
           sessions.set(sessionId, session);
 
+          // Send voice options to client
+          ws.send(JSON.stringify({
+            type: 'interview:voice_options',
+            payload: { voices: VOICE_LABELS, current: speakerKey },
+          }));
+
           // Generate first question
           const aiResponse = await generateAIResponse(session);
-          const audioUrl = await generateTTS(aiResponse);
+          const audioUrl = await generateTTS(aiResponse, session.speaker);
 
           ws.send(JSON.stringify({
             type: 'interview:question',
@@ -154,8 +193,8 @@ export function setupInterviewHandler(wss: WebSocketServer) {
           if (session.round >= session.maxRounds) {
             session.isComplete = true;
             
-            const closingMsg = '好的，今天的面试就到这里。感谢你的参与，我会给你一份详细的面试评估反馈。';
-            const audioUrl = await generateTTS(closingMsg);
+            const closingMsg = '好的，今天的面试就到这里。你的表现很不错，感谢你的认真参与，我这就为你准备一份详细的面试评估反馈。';
+            const audioUrl = await generateTTS(closingMsg, session.speaker);
 
             session.history.push({ role: 'assistant', content: closingMsg });
 
@@ -190,7 +229,7 @@ export function setupInterviewHandler(wss: WebSocketServer) {
           
           // Step 5: TTS
           ws.send(JSON.stringify({ type: 'interview:processing', payload: { stage: 'speaking' } }));
-          const audioUrl = await generateTTS(aiResponse);
+          const audioUrl = await generateTTS(aiResponse, session.speaker);
 
           ws.send(JSON.stringify({
             type: 'interview:question',
@@ -204,13 +243,21 @@ export function setupInterviewHandler(wss: WebSocketServer) {
           }));
         }
 
+        if (msg.type === 'interview:change_voice') {
+          const payload = msg.payload as { speaker: string };
+          const session = sessions.get(sessionId);
+          if (session) {
+            session.speaker = VOICE_OPTIONS[payload.speaker] || VOICE_OPTIONS['professional_male'];
+          }
+        }
+
         if (msg.type === 'interview:end') {
           const session = sessions.get(sessionId);
           if (session) {
             session.isComplete = true;
 
-            const closingMsg = '好的，面试提前结束。让我为你生成面试评估反馈。';
-            const audioUrl = await generateTTS(closingMsg);
+            const closingMsg = '好的，面试提前结束。感谢你的参与，让我为你生成面试评估反馈。';
+            const audioUrl = await generateTTS(closingMsg, session.speaker);
 
             ws.send(JSON.stringify({
               type: 'interview:complete',
@@ -266,7 +313,7 @@ async function generateAIResponse(session: InterviewSession): Promise<string> {
   return content;
 }
 
-async function generateTTS(text: string): Promise<string> {
+async function generateTTS(text: string, speaker?: string): Promise<string> {
   try {
     const config = new Config();
     const client = new TTSClient(config);
@@ -274,7 +321,7 @@ async function generateTTS(text: string): Promise<string> {
     const response = await client.synthesize({
       uid: 'interview-user',
       text,
-      speaker: 'zh_male_m191_uranus_bigtts',
+      speaker: speaker || 'zh_male_m191_uranus_bigtts',
       audioFormat: 'mp3',
       sampleRate: 24000,
     });
@@ -340,7 +387,6 @@ async function generateFeedback(session: InterviewSession): Promise<string> {
 }
 
 function parseScoreFromFeedback(feedback: string): number | null {
-  // Try to extract score like "综合评分：7分" or "8/10" or "评分：7"
   const patterns = [
     /综合评分[：:]\s*(\d+)\s*[分/]/,
     /评分[：:]\s*(\d+)/,
@@ -358,11 +404,9 @@ function parseScoreFromFeedback(feedback: string): number | null {
 }
 
 function parseSection(feedback: string, sectionHeader: string): string | null {
-  // Extract a section between ## headers
   const regex = new RegExp(`##\\s*${sectionHeader}[\\s\\S]*?(?=##|$)`, 'i');
   const match = feedback.match(regex);
   if (!match) return null;
-  // Remove the header itself
   const content = match[0].replace(/^##\s*[^\n]+\n?/, '').trim();
   return content || null;
 }
