@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws';
 import type { IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
 import { setupInterviewHandler } from './ws-handlers/interview';
+import { setupRecruitmentHandler } from './ws-handlers/recruitment';
 
 const dev = process.env.COZE_PROJECT_ENV !== 'PROD';
 const hostname = process.env.HOSTNAME || 'localhost';
@@ -37,6 +38,7 @@ function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
 
 // ─── 注册面试端点 ─────────────────────────────────
 setupInterviewHandler(registerWsEndpoint('/ws/interview'));
+setupRecruitmentHandler(registerWsEndpoint('/ws/recruitment'));
 
 app.prepare().then(() => {
   const server = createServer(async (req, res) => {
